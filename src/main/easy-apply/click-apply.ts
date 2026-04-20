@@ -509,11 +509,20 @@ export async function easyApplyClickApplyButton(
   let clickResult: BridgeCmdResult | null = null
   let cdpClickSucceeded = false
   let locatedSduiApplyUrl: string | undefined
-  try {
-    applyTrace('easy_apply:stage', { stage: 'click_easy_apply', waitAfterMs: 1500 })
+try {
+  applyTrace('easy_apply:stage', { stage: 'click_easy_apply', waitAfterMs: 1500 })
 
-    const tabId = getActiveLinkedInTabId()
-    if (tabId != null) {
+  // Attempt bridge-based button location first to capture sduiApplyUrl
+  // even when CDP tab access is unavailable
+  // try {
+  //   const locateRes = await easyApplyBridgeCommand('LOCATE_EASY_APPLY_BUTTON', {}, 'click_apply', 'locate_button')
+  //   const locateData = (locateRes as { data?: unknown }).data
+  //   const locateObj = locateData && typeof locateData === 'object' ? locateData as Record<string, unknown> : undefined
+  //   if (locateObj?.sduiApplyUrl) locatedSduiApplyUrl = String(locateObj.sduiApplyUrl)
+  // } catch { /* best effort — CDP path below may still succeed */ }
+
+  const tabId = getActiveLinkedInTabId()
+  if (tabId != null) {
       const jobIdMatch = jobUrl?.match(/\/jobs\/view\/(\d+)/)
       const targetJobId = jobIdMatch ? jobIdMatch[1] : undefined
       const cdpLocate = await cdpLocateEasyApplyButton(tabId, targetJobId)
@@ -595,14 +604,25 @@ export async function easyApplyClickApplyButton(
       }
     }
 
-    if (!clickResult?.ok) {
+   // Recover sduiApplyUrl via bridge when CDP path was unavailable
+    if (!clickResult?.ok && !locatedSduiApplyUrl) {
+      try {
+        const locateRes = await easyApplyBridgeCommand('LOCATE_EASY_APPLY_BUTTON', {}, 'click_apply', 'locate_button')
+        const locateData = (locateRes as { data?: unknown }).data
+        const locateObj = locateData && typeof locateData === 'object' ? locateData as Record<string, unknown> : undefined
+        if (locateObj?.sduiApplyUrl) locatedSduiApplyUrl = String(locateObj.sduiApplyUrl)
+      } catch { /* best effort */ }
+    }
+
+    if (!clickResult?.ok && !locatedSduiApplyUrl) {
       const check = await checkFormAlreadyOpen()
       if (!check.formOpen) {
         const detail = String(clickResult?.detail || '')
         applyTrace('easy_apply:click_apply_failed', { detail: detail.slice(0, 300), ...check })
-        return { earlyExit: { ok: false, phase: 'click_apply', detail: detail || 'Could not find Easy Apply button.' }, clickResult, sduiApplyUrl: undefined, cdpClickSucceeded }
+        return { earlyExit: { ok: false, phase: 'click_apply', detail: detail || "The Easy Apply form didn't open on this page. The job may have been removed or may not support Easy Apply." }, clickResult, sduiApplyUrl: locatedSduiApplyUrl, cdpClickSucceeded }
       }
     }
+  
     // Wait for modal to render
     await new Promise((r) => setTimeout(r, 1500 + Math.random() * 2000))
 
